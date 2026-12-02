@@ -13,6 +13,7 @@ import time
 import uuid
 
 import docker
+import compose_updates
 from docker.errors import NotFound
 
 
@@ -27,8 +28,11 @@ class UpdateError(RuntimeError):
 def load_config(path):
     config = json.loads(Path(path).read_text(encoding="utf-8-sig"))
     targets = config.get("containers", [])
-    if not targets or not isinstance(targets, list):
-        raise ValueError("Configure at least one container in 'containers'.")
+    projects = config.get("compose_projects", [])
+    if not isinstance(targets, list) or (not targets and not projects):
+        raise ValueError("Configure containers or compose_projects.")
+    config.setdefault("containers", [])
+    compose_updates.validate_targets(projects)
     names = set()
     for target in targets:
         name = target.get("name")
@@ -288,6 +292,10 @@ def check_once(client, config, state, dry_run=False, retry_failed=False):
         if dry_run:
             raise UpdateError("Pending recovery exists; run without --dry-run to recover first.")
         recover(client, state, config["health_timeout"], config["stop_timeout"])
+    if state.data.get("compose_transaction"):
+        if dry_run:
+            raise UpdateError("Pending Compose recovery exists; run without --dry-run first.")
+        compose_updates.recover(client, state, config["health_timeout"], config["stop_timeout"])
     success = True
     for target in config["containers"]:
         if state.data["transaction"]:
@@ -317,6 +325,16 @@ def check_once(client, config, state, dry_run=False, retry_failed=False):
         except Exception:
             LOG.exception("%s: check/update failed.", name)
             success = False
+    if not state.data["transaction"]:
+        for target in config.get("compose_projects", []):
+            if state.data.get("compose_transaction"):
+                break
+            try:
+                compose_updates.check_target(client, target, state, config["health_timeout"],
+                                             config["stop_timeout"], dry_run, retry_failed)
+            except Exception:
+                LOG.exception("%s: Compose update failed.", target["name"])
+                success = False
     return success
 
 

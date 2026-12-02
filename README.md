@@ -1,6 +1,6 @@
 # Hestia
 
-Actualizador de contenedores Docker independientes, con comprobación de salud y
+Actualizador de contenedores Docker independientes y proyectos Compose, con comprobación de salud y
 recuperación del contenedor anterior. Compatible con Docker Hub y GHCR mediante
 las credenciales de Docker del usuario que ejecuta el servicio.
 
@@ -155,7 +155,7 @@ para reintentar al reiniciar; no continúa reemplazando otros contenedores.
 
 La recuperación restaura el contenedor, no revierte cambios que la aplicación haya
 hecho en datos de volúmenes. Está pensado inicialmente para aplicaciones como esta
-web estática. Los contenedores de Compose/Swarm, redes personalizadas o compartidas,
+web estática. La modalidad de contenedores independientes rechaza Compose/Swarm, redes personalizadas o compartidas,
 `--rm`, enlaces y dependencias `volumes-from` se rechazan antes de detener nada;
 deben desplegarse mediante su orquestador. Se admiten redes `bridge`, `host` y `none`.
 
@@ -185,3 +185,83 @@ python -m unittest test_docker_integration -v
 Referencias: [autenticación del SDK](https://docs.docker.com/reference/api/engine/sdk/examples/),
 [Docker SDK](https://docker-py.readthedocs.io/en/stable/api.html),
 [políticas de reinicio](https://docs.docker.com/engine/containers/start-containers-automatically/).
+
+
+## Presupuestador con Docker Compose
+
+Registrar el despliegue existente agrega `compose_projects` a `hestia.json`, conserva
+los contenedores independientes (incluido Zeta Ka), el intervalo configurado y crea
+un respaldo del archivo. No modifica puertos, credenciales ni datos de MySQL.
+Requiere Docker Compose v2 y que backend y frontend ya estén saludables.
+
+Para actualizar una instalación existente de Hestia en Ubuntu:
+
+```bash
+(
+  set -e
+  cd ~/Hestia
+  sudo systemctl stop hestia
+  trap 'sudo systemctl start hestia' EXIT
+  git pull --ff-only
+  .venv/bin/python configure_presupuestador.py --project-dir "$HOME/presupuestador"
+  if [ -f .env ]; then
+    set -a
+    . ./.env
+    set +a
+  fi
+  .venv/bin/python monitor.py --once --dry-run
+  .venv/bin/python monitor.py --once
+)
+sudo journalctl -u hestia -n 40 --no-pager
+```
+
+La configuración agregada sigue `ghcr.io/simon1494/presupuestador-backend:latest`
+y `ghcr.io/simon1494/presupuestador-frontend:latest`, con proyecto
+`presupuestador-production`, archivo `compose.production.yaml` y `.env.production`.
+El despliegue mantiene etiquetas numéricas mediante `PRESUPUESTADOR_VERSION`.
+No hace falta volver a importar SQLite ni reemplazar la configuración de Serve.
+El servicio usa las credenciales Docker existentes; deben permitir leer ambas imágenes.
+
+Hestia descarga ambos canales y exige la misma versión y commit en sus etiquetas
+OCI. También verifica las etiquetas numéricas correspondientes. Si observa una
+publicación incompleta, espera sin detener contenedores. Las versiones antiguas
+no sustituyen una versión más reciente. Una modificación de frontend puede
+publicarse con una versión nueva de toda la aplicación, conservando el código
+del backend y etiquetando ambas imágenes con la misma entrega.
+
+Antes de actualizar, comprueba el esquema compatible mediante la etiqueta
+`io.hestia.compatibility`. La instalación inicial del presupuestador usa
+`presupuestador-schema-0006`. Una nueva revisión Alembic bloquea la actualización
+automática hasta respaldar la base, revisar/aplicar la migración y ajustar esta
+compatibilidad manualmente. Una etiqueta compatible presupone cambios de datos
+compatibles hacia atrás: Hestia no puede detectar modificaciones destructivas
+hechas por el código de la aplicación.
+
+La operación usa Compose con IDs de imagen exactos, espera la salud de todos los
+servicios administrados y guarda la versión nueva en `.env.production` al finalizar.
+Si falla, intenta recrear ambos con sus imágenes anteriores. Si Hestia se interrumpe,
+el registro en `.hestia` permite recuperar la operación al reiniciar. Una entrega
+fallida queda bloqueada hasta una nueva imagen o `--retry-failed`. Si también falla
+la recuperación, conserva el registro y requiere resolver el error antes de continuar.
+La recuperación de imágenes **no restaura la base de datos**.
+
+Se admite un contenedor por servicio, con healthcheck explícito en Compose y sin
+volúmenes anónimos ni perfiles. Los servicios de herramientas/migración no se ejecutan.
+Las dependencias ajenas a los servicios administrados tampoco se recrean. El archivo
+Compose y su `.env` son la configuración de referencia: cambios manuales hechos
+solo en un contenedor no se conservan. No editar estos archivos ni ejecutar otro
+despliegue mientras Hestia actualiza; si detecta cambios, detiene la recuperación
+para revisión. Configuraciones adicionales mediante includes/extends o archivos
+de entorno secundarios deben revisarse manualmente; no forman parte de esa detección.
+
+Pruebas unitarias y pruebas Docker de Compose (recursos temporales aislados):
+
+```bash
+python -m unittest test_monitor test_compose test_configuration -v
+HESTIA_DOCKER_TESTS=1 python -m unittest test_compose_integration -v
+```
+
+La integración usa como base la imagen local `presupuestador-frontend:latest`;
+`HESTIA_COMPOSE_TEST_IMAGE` permite elegir otra imagen compatible con shell.
+Comprueba actualización, rollback y recuperación tras interrupción, incluyendo
+persistencia de volúmenes, puertos, variables y política de reinicio.
