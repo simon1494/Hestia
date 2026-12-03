@@ -1,0 +1,125 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-03T21:18:56.773493+00:00",
+  "title": "Design System: Hestia",
+  "extensions": {
+    "colorMeta": {
+      "accent": {
+        "role": "primary",
+        "displayName": "Terracotta"
+      },
+      "dark-accent": {
+        "role": "primary",
+        "displayName": "Pale ember"
+      },
+      "bg": {
+        "role": "neutral",
+        "displayName": "Cream canvas"
+      },
+      "paper": {
+        "role": "neutral",
+        "displayName": "Warm paper"
+      }
+    },
+    "typographyMeta": {
+      "headline": {
+        "displayName": "Page heading",
+        "purpose": "Operational and documentation page titles; 29px on mobile."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Operational text; documentation copy uses a 1.7 line height."
+      }
+    },
+    "shadows": [],
+    "motion": [
+      {
+        "name": "switch-state",
+        "value": "150ms",
+        "purpose": "Track background and handle transform."
+      },
+      {
+        "name": "toast-opacity",
+        "value": "160ms",
+        "purpose": "Transient feedback visibility."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "none",
+        "purpose": "Remove transitions when prefers-reduced-motion is reduce."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "compact-desktop",
+        "value": "1100px"
+      },
+      {
+        "name": "mobile",
+        "value": "720px"
+      },
+      {
+        "name": "narrow-mobile",
+        "value": "420px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Primary action with hover, focus, and disabled states.",
+      "html": "<button class=\"ds-button\">Comprobar ahora</button>",
+      "css": ".ds-button{font:550 15px/1.5 DM,sans-serif;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;border:1px solid transparent;border-radius:7px;padding:10px 16px;background:var(--accent,#a53f31);color:var(--paper,#fffaf5);cursor:pointer}.ds-button:hover:not(:disabled){filter:brightness(.92)}.ds-button:focus-visible{outline:3px solid #c0613d;outline-offset:3px}.ds-button:disabled{opacity:.5;cursor:default}"
+    },
+    {
+      "name": "Text field",
+      "kind": "input",
+      "refersTo": "field",
+      "description": "Project configuration field.",
+      "html": "<label class=\"ds-label\">Nombre identificador<input class=\"ds-field\" placeholder=\"mi-proyecto\"></label>",
+      "css": ".ds-label{display:grid;gap:7px;color:var(--ink,#412b28);font:14px/1.5 DM,sans-serif}.ds-field{font:inherit;min-width:0;min-height:44px;border:1px solid var(--line,#e2cfc3);border-radius:6px;padding:10px 12px;background:var(--field,#fffdf9);color:var(--ink,#412b28);caret-color:var(--accent,#a53f31)}.ds-field::placeholder{color:var(--muted,#795e56)}.ds-field:focus-visible{outline:3px solid #c0613d;outline-offset:3px}"
+    },
+    {
+      "name": "Healthy status",
+      "kind": "chip",
+      "refersTo": "status-healthy",
+      "description": "Labeled state with a small redundant color marker.",
+      "html": "<span class=\"ds-state\"><span class=\"ds-dot\"></span>Saludable</span>",
+      "css": ".ds-state{display:inline-flex;align-items:center;gap:7px;font:12px/1.5 DM,sans-serif;color:var(--success,#246a51);background:var(--success-bg,#e7f3ed);border-radius:5px;padding:4px 9px;width:fit-content}.ds-dot{width:5px;height:5px;border-radius:50%;background:currentColor}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Hearth",
+    "overview": "The user's hearth reference appears in warm cream surfaces, terracotta controls, brown text, and ember accents in dark mode. The operational interface uses restrained line icons, explicit status labels, fine borders, and compact information.",
+    "keyCharacteristics": [
+      "Warm paired themes",
+      "Locally hosted DM Sans",
+      "Flat bordered panels",
+      "Responsive operational rows"
+    ],
+    "rules": [
+      {
+        "name": "The Theme Pair Rule",
+        "body": "Use active CSS custom properties together.",
+        "section": "colors"
+      },
+      {
+        "name": "The Quiet Depth Rule",
+        "body": "Preserve tonal and border-based separation when extending existing surfaces.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do preserve theme pairs and visible keyboard focus.",
+      "Do label status colors.",
+      "Do allow long identifiers to wrap.",
+      "Do honor reduced motion."
+    ],
+    "donts": [
+      "Do not add ornamental shadows to the current panel system.",
+      "Do not communicate status by color alone."
+    ]
+  }
+}

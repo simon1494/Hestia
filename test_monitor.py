@@ -158,11 +158,10 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(self.state.data["transaction"], {"id": "pending"})
         self.client.images.pull.assert_not_called()
 
-    def test_configuration_requires_explicit_targets(self):
+    def test_empty_configuration_allows_first_web_registration(self):
         path = Path(self.directory.name) / "config.json"
         path.write_text(json.dumps({"containers": []}))
-        with self.assertRaises(ValueError):
-            monitor.load_config(path)
+        self.assertEqual(monitor.load_config(path)["containers"], [])
 
 
 class MainTests(unittest.TestCase):

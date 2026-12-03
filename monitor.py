@@ -29,10 +29,15 @@ def load_config(path):
     config = json.loads(Path(path).read_text(encoding="utf-8-sig"))
     targets = config.get("containers", [])
     projects = config.get("compose_projects", [])
-    if not isinstance(targets, list) or (not targets and not projects):
-        raise ValueError("Configure containers or compose_projects.")
+    if not isinstance(targets, list):
+        raise ValueError("containers must be a list.")
     config.setdefault("containers", [])
     compose_updates.validate_targets(projects)
+    if not isinstance(config.get("automatic", True), bool):
+        raise ValueError("automatic must be a boolean.")
+    for target in targets + projects:
+        if not isinstance(target, dict) or not isinstance(target.get("enabled", True), bool):
+            raise ValueError("Each target must be an object with a boolean enabled flag.")
     names = set()
     for target in targets:
         name = target.get("name")
@@ -298,6 +303,8 @@ def check_once(client, config, state, dry_run=False, retry_failed=False):
         compose_updates.recover(client, state, config["health_timeout"], config["stop_timeout"])
     success = True
     for target in config["containers"]:
+        if not target.get("enabled", True):
+            continue
         if state.data["transaction"]:
             break  # Never overwrite a journal whose recovery failed.
         name = target["name"]
@@ -327,6 +334,8 @@ def check_once(client, config, state, dry_run=False, retry_failed=False):
             success = False
     if not state.data["transaction"]:
         for target in config.get("compose_projects", []):
+            if not target.get("enabled", True):
+                continue
             if state.data.get("compose_transaction"):
                 break
             try:
@@ -345,7 +354,11 @@ def main():
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--dry-run", action="store_true", help="Pull and validate without replacing containers.")
     parser.add_argument("--retry-failed", action="store_true", help="Retry a rejected image (requires --once).")
+    parser.add_argument("--web-port", type=int, default=int(os.environ.get("HESTIA_WEB_PORT", "8092")), help="Loopback web port; 0 disables the UI.")
+    parser.add_argument("--web-host", choices=("127.0.0.1", "0.0.0.0"), default=os.environ.get("HESTIA_WEB_HOST", "127.0.0.1"))
     args = parser.parse_args()
+    if not 0 <= args.web_port <= 65535:
+        parser.error("Invalid web port")
     if args.retry_failed and not args.once:
         parser.error("--retry-failed requires --once")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -359,11 +372,28 @@ def main():
             state = State(args.state_dir)
             with closing(docker.from_env(timeout=120)) as client:
                 client.ping()
-                while not stopped.is_set():
-                    success = check_once(client, config, state, args.dry_run, args.retry_failed)
-                    if args.once or args.dry_run:
-                        return 0 if success else 1
-                    stopped.wait(config["interval"])
+                if args.web_port and not args.once and not args.dry_run:
+                    from web_control import Control
+                    from web_server import serve
+                    control = Control(args.config, state, client, load_config, check_once)
+                    control.refresh()
+                    server = serve(control, args.web_port, args.web_host)
+                    LOG.info("Hestia UI listening on http://%s:%s", args.web_host, args.web_port)
+                    try:
+                        while not stopped.is_set():
+                            control.tick()
+                            stopped.wait(.25)
+                    finally:
+                        server.shutdown()
+                        server.server_close()
+                else:
+                    while not stopped.is_set():
+                        config = load_config(args.config)
+                        selected = config if config.get("automatic", True) or args.once or args.dry_run else dict(config, containers=[], compose_projects=[])
+                        success = check_once(client, selected, state, args.dry_run, args.retry_failed)
+                        if args.once or args.dry_run:
+                            return 0 if success else 1
+                        stopped.wait(config["interval"])
         return 0
     except Exception:
         LOG.exception("Hestia could not continue.")

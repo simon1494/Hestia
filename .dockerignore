@@ -1,0 +1,8 @@
+*
+!requirements.txt
+!monitor.py
+!compose_updates.py
+!web_control.py
+!web_server.py
+!web/
+!web/**

@@ -4,6 +4,89 @@ Actualizador de contenedores Docker independientes y proyectos Compose, con comp
 recuperación del contenedor anterior. Compatible con Docker Hub y GHCR mediante
 las credenciales de Docker del usuario que ejecuta el servicio.
 
+
+## Interfaz web
+
+Hestia incluye un panel en **http://127.0.0.1:8092**, con temas cálidos claro y
+oscuro y documentación integrada en `/docs.html`. Comparte proceso, estado y
+bloqueo con el monitor. No es necesario instalar otro servicio web.
+
+Desde el panel se pueden registrar, modificar y quitar proyectos, leer los
+servicios de un Compose existente, comprobar imágenes, confirmar una actualización,
+pausar la automatización global o por proyecto, ajustar tiempos, consultar los
+últimos 100 eventos y reintentar o recuperar operaciones. Quitar un registro no
+borra sus contenedores. Los cambios de configuración crean respaldos fechados.
+
+Los proyectos nuevos se registran pausados. Se permite comenzar con una
+configuración vacía: `{"automatic": false, "containers": [], "compose_projects": []}`.
+La interfaz no crea aplicaciones ni modifica el contenido de Compose: administra
+qué despliegues existentes sigue Hestia. Las migraciones de bases siguen siendo
+un paso separado; la documentación explica cómo cambiar la compatibilidad.
+
+### Actualizar la instalación existente
+
+Una vez publicados estos cambios, ejecutá en Ubuntu:
+
+```bash
+cd /home/server2/Hestia
+git pull --ff-only
+.venv/bin/python -m pip install -r requirements.txt
+sudo systemctl restart hestia
+sudo systemctl status hestia --no-pager
+curl --fail http://127.0.0.1:8092/healthz
+```
+
+Se conserva `hestia.json` y `.hestia/`. No reemplaces esos archivos por ejemplos.
+Para acceder dentro de la VPN, comprobá primero `tailscale serve status` y usá un
+puerto HTTPS libre; por ejemplo, **solo si 8444 está libre**:
+
+```bash
+sudo tailscale serve --bg --https=8444 http://127.0.0.1:8092
+tailscale serve status
+```
+
+Abrí la URL que informa Tailscale. No resetees Serve: puede estar publicando el
+presupuestador. El acceso se controla con las políticas del tailnet; la web no
+tiene contraseña propia. No se debe publicar mediante Funnel ni en Internet.
+Quien tiene acceso puede gestionar Docker con los permisos del monitor.
+
+`HESTIA_WEB_PORT=0` desactiva la web. Por defecto solo escucha en loopback.
+`--web-host 0.0.0.0` se reserva para contenedores con publicación local del puerto.
+
+### Imagen Docker y prueba local
+
+El Dockerfile contiene la misma aplicación y el CLI de Docker Compose. Construcción:
+
+```bash
+docker build -t hestia-ui:local .
+```
+
+El contenedor necesita `/data/hestia.json`, escritura en `/data/state` y acceso al
+socket Docker. Publicá el puerto con `-p 127.0.0.1:8092:8092`. Para gestionar
+Compose, montá sus directorios con las mismas rutas absolutas que usa el host;
+sus archivos deben ser accesibles y su `.env` escribible. Para registros privados
+montá la configuración Docker del usuario y configurá `DOCKER_CONFIG`; los
+credential helpers externos también deben estar disponibles. No incluyas secretos
+en la imagen. En Ubuntu se mantiene la instalación systemd descrita arriba.
+
+No ejecutes dos monitores sobre los mismos proyectos con directorios de estado
+distintos: el bloqueo protege un directorio de estado, no todo el daemon Docker.
+La vista local de inspección utiliza configuración separada, automatización pausada
+y un contenedor desechable llamado `hestia-ui-sample`.
+
+### Pruebas
+
+```bash
+python -m unittest discover -v
+# Integración optativa: crea y elimina únicamente sus fixtures Docker.
+HESTIA_DOCKER_TESTS=1 python -m unittest test_docker_integration test_compose_integration -v
+```
+
+La API HTTP protege escrituras con token por proceso, comprobación de origen,
+validación de Host y revisión de configuración. Las acciones largas quedan en
+cola y el navegador consulta su resultado. No se envían variables de entorno,
+credenciales del registro ni logs de las aplicaciones al navegador.
+
 ## Qué cambia respecto del monitor anterior
 
 - Solo actualiza los contenedores enumerados en `hestia.json`; no recorre todos
