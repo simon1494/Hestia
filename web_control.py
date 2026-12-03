@@ -119,6 +119,8 @@ class Control:
                 'next_check_seconds': max(0, round(self.next_check-time.monotonic())) if self.config.get('automatic', True) else None})
 
     def submit(self, action, payload):
+        if not isinstance(payload, dict) or (payload.get('id') is not None and not isinstance(payload['id'], str)):
+            raise ValueError('El identificador del proyecto debe ser texto.')
         if action not in ('check', 'update', 'retry', 'save', 'remove', 'settings', 'discover', 'recover'):
             raise ValueError('Acción desconocida.')
         with self.lock:

@@ -71,6 +71,13 @@ class QueueTests(unittest.TestCase):
             self.control.tick()
         self.assertEqual(self.control.job(job)['status'], 'done')
 
+    def test_malformed_target_is_rejected_before_reaching_monitor(self):
+        for identifier in ([], {}, 1, True):
+            with self.assertRaises(ValueError):
+                self.control.submit('check', {'id': identifier})
+        self.assertFalse(self.control.queue)
+        self.assertFalse(self.control.jobs)
+
     def test_capacity_history_bound_and_no_pending_eviction(self):
         ids = [self.control.submit('check', {}) for _ in range(32)]
         with self.assertRaisesRegex(ValueError, 'completa'): self.control.submit('check', {})
