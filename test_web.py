@@ -72,10 +72,10 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(config['containers'], [])
         self.assertEqual(config['compose_projects'], [])
 
-    def test_queue_reports_completion_and_rejects_overlap(self):
+    def test_queue_reports_completion_and_accepts_overlap(self):
         job = self.control.submit('check', {'id': 'container:web'})
-        with self.assertRaises(ValueError):
-            self.control.submit('update', {})
+        second = self.control.submit('update', {})
+        self.assertEqual(self.control.job(second)['status'], 'queued')
         with patch.object(self.control, 'check', return_value={'message': 'Checked'}):
             self.control.tick()
         self.assertEqual(self.control.last_job['id'], job)

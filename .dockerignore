@@ -6,3 +6,4 @@
 !web_server.py
 !web/
 !web/**
+!release_notes.py

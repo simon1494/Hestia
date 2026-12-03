@@ -193,3 +193,13 @@ Automation switches have a 44px-wide input target and a 26px-high pill track. Ch
 - **Don't** add ornamental shadows to the existing flat panel system.
 - **Don't** communicate health or update availability by color alone.
 - **Don't** replace the actual runtime typography or palette with an unrelated preset.
+
+
+## Queue and release-note surfaces
+
+The Operations disclosure precedes project content and remains visible without a
+selected project. Ordered pending rows show position, target and Cancel; recent results
+remain readable after dialogs close. It uses the existing muted, line and accent tokens,
+wraps controls on mobile, and never disables configuration due to monitor activity.
+Installed and available versions expose understated “Ver cambios” controls. Notes open
+in an accessible native dialog as pre-wrapped text; remote HTML is never rendered.

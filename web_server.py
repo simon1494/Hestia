@@ -5,7 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import secrets
 import threading
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qs
 
 ROOT = Path(__file__).parent / 'web'
 
@@ -47,6 +47,12 @@ def serve(control, port=8092, host="127.0.0.1"):
             try:
                 if path == '/api/state':
                     return self.reply(200, dict(control.snapshot(), token=control.token))
+                if path.startswith('/api/jobs/'):
+                    job = control.job(path.removeprefix('/api/jobs/'))
+                    return self.reply(200, job) if job else self.reply(404, {'error': 'Solicitud no encontrada; puede haber expirado o Hestia se reinició.'})
+                if path == '/api/releases':
+                    query = parse_qs(urlsplit(self.path).query)
+                    return self.reply(200, control.release(query.get('project', [''])[0], query.get('version', [''])[0]))
                 if path == '/healthz':
                     return self.reply(200, {'status': 'ok'})
                 files = {'/': 'index.html', '/index.html': 'index.html', '/styles.css': 'styles.css', '/app.js': 'app.js', '/dm-sans.woff2': 'dm-sans.woff2', '/docs.html': 'docs.html', '/theme.js': 'theme.js', '/favicon.svg': 'favicon.svg'}
@@ -57,6 +63,8 @@ def serve(control, port=8092, host="127.0.0.1"):
                 if file.suffix in ('.html', '.css', '.js'):
                     kind += '; charset=utf-8'
                 self.reply(200, file.read_bytes(), kind)
+            except ValueError as error:
+                self.reply(409, {'error': str(error)[:300]})
             except Exception:
                 self.reply(503, {'error': 'No se pudo leer el estado. Consultá el journal de Hestia.'})
 
@@ -78,6 +86,8 @@ def serve(control, port=8092, host="127.0.0.1"):
                 if not isinstance(payload, dict):
                     raise ValueError('Se requiere un objeto JSON.')
                 path = urlsplit(self.path).path
+                if path.startswith('/api/jobs/') and path.endswith('/cancel'):
+                    return self.reply(200, control.cancel(path[len('/api/jobs/'):-len('/cancel')]))
                 if not path.startswith('/api/actions/'):
                     return self.reply(404, {'error': 'Acción no encontrada.'})
                 identifier = control.submit(path.removeprefix('/api/actions/'), payload)

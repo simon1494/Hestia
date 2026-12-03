@@ -348,3 +348,56 @@ La integración usa como base la imagen local `presupuestador-frontend:latest`;
 `HESTIA_COMPOSE_TEST_IMAGE` permite elegir otra imagen compatible con shell.
 Comprueba actualización, rollback y recuperación tras interrupción, incluyendo
 persistencia de volúmenes, puertos, variables y política de reinicio.
+
+
+## Cola de operaciones y notas de versión
+
+La interfaz admite hasta 32 operaciones pendientes mientras el monitor está ocupado.
+Se ejecutan secuencialmente antes del siguiente ciclo automático. Cada solicitud tiene
+ID, estado y resultado propios; las pendientes pueden cancelarse. Una configuración
+editada desde una revisión antigua falla sin sobrescribir cambios ajenos. Una
+actualización pendiente se vuelve a validar antes de ejecutarla. No se interrumpe
+una operación activa ni se ejecutan dos actualizadores a la vez.
+
+La cola y los últimos 128 resultados son locales al proceso: se descartan al reiniciar.
+Las configuraciones aplicadas, sus respaldos y el journal de recuperación siguen en disco.
+La UI muestra las operaciones fallidas incluso después de cerrar el formulario.
+
+API: `GET /api/jobs/{id}`, `POST /api/jobs/{id}/cancel` (JSON `{}` y token de sesión),
+`GET /api/releases?project={id}&version={version}`. La respuesta a enviar acciones
+sigue siendo HTTP 202: aceptación no equivale a ejecución exitosa.
+
+**Ver cambios** consulta la Release GitHub `vMAJOR.MINOR.PATCH` según las etiquetas
+OCI `org.opencontainers.image.source` y `org.opencontainers.image.version` de las imágenes.
+Las notas son texto seguro, con caché de cinco minutos; los fallos se cachean un minuto.
+La consulta no toma el bloqueo del monitor y nunca condiciona las actualizaciones Docker.
+
+### Acceso a Releases de repositorios privados (opcional)
+
+Creá un token fine-grained con acceso solo a los repositorios administrados y permiso
+**Contents: Read**. No necesita permisos de escritura ni de administración.
+El token usado para descargar imágenes con `read:packages` no necesariamente sirve.
+
+En el servidor, guardalo sin imprimirlo ni incluirlo en `hestia.json`:
+
+```bash
+mkdir -p "$HOME/.config"
+touch "$HOME/.config/hestia-github-token"
+chmod 600 "$HOME/.config/hestia-github-token"
+nano "$HOME/.config/hestia-github-token"
+sudo systemctl edit hestia
+```
+
+En el override (ajustá la ruta al usuario del servicio):
+
+```ini
+[Service]
+Environment="HESTIA_GITHUB_TOKEN_FILE=/home/server2/.config/hestia-github-token"
+```
+
+Luego `sudo systemctl daemon-reload && sudo systemctl restart hestia`.
+El usuario del servicio debe poder leer el archivo. En Docker, montalo como archivo
+de solo lectura y configurá `HESTIA_GITHUB_TOKEN_FILE` con su ruta dentro del contenedor.
+También se admite `HESTIA_GITHUB_TOKEN`; nunca se devuelve el secreto en la API.
+Sin token, el resto de Hestia funciona normalmente; los repositorios públicos se consultan
+sin autenticación. El detalle de uso está también en Documentación dentro del panel.

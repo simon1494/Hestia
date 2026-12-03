@@ -7,7 +7,6 @@ import json
 import logging
 import os
 from pathlib import Path
-import queue
 import re
 import secrets
 import tempfile
@@ -15,6 +14,7 @@ import threading
 import time
 
 import compose_updates as compose
+from release_notes import ReleaseNotes, repository_from_source
 
 
 def stamp():
@@ -89,7 +89,9 @@ class Control:
         self.config = load_config(self.path)
         self.loaded_revision = revision(self.path)
         self.lock = threading.RLock()
-        self.queue = queue.Queue(maxsize=1)
+        self.queue = deque()
+        self.jobs = {}
+        self.releases = ReleaseNotes()
         self.token = secrets.token_urlsafe(32)
         self.busy = None
         self.last_job = None
@@ -112,6 +114,7 @@ class Control:
         with self.lock:
             return deepcopy({'projects': self.projects, 'settings': {key: self.config.get(key, True) for key in ('interval', 'health_timeout', 'stop_timeout', 'automatic')},
                 'revision': self.loaded_revision, 'busy': self.busy, 'last_job': self.last_job, 'events': list(self.events),
+                'jobs': list(self.jobs.values()), 'queue_limit': 32,
                 'config_error': self.config_error, 'recovery_pending': bool(self.state.data.get('transaction') or self.state.data.get('compose_transaction')),
                 'next_check_seconds': max(0, round(self.next_check-time.monotonic())) if self.config.get('automatic', True) else None})
 
@@ -119,12 +122,53 @@ class Control:
         if action not in ('check', 'update', 'retry', 'save', 'remove', 'settings', 'discover', 'recover'):
             raise ValueError('Acción desconocida.')
         with self.lock:
-            if self.busy or not self.queue.empty():
-                raise ValueError('Hay una operación en curso. Esperá a que termine.')
+            if len(self.queue) >= 32:
+                raise ValueError('La cola está completa (32 pendientes). Esperá o cancelá una solicitud.')
+            # Keep all pending/running jobs and the most recent completed outcomes.
+            for old_id in list(self.jobs):
+                if len(self.jobs) < 128:
+                    break
+                if self.jobs[old_id]['status'] not in ('queued', 'running'):
+                    del self.jobs[old_id]
             identifier = secrets.token_hex(8)
-            self.queue.put_nowait((identifier, action, payload))
-            self.busy = {'id': identifier, 'action': action, 'target': payload.get('id')}
+            payload = deepcopy(payload)
+            if action in ('update', 'retry'):
+                payload['_target_config'] = deepcopy(find_target(self.config, payload.get('id')))
+            self.queue.append((identifier, action, payload))
+            self.jobs[identifier] = {'id': identifier, 'action': action, 'target': payload.get('id'),
+                                    'status': 'queued', 'created_at': stamp()}
             return identifier
+
+    def job(self, identifier):
+        with self.lock:
+            return deepcopy(self.jobs.get(identifier))
+
+    def cancel(self, identifier):
+        with self.lock:
+            job = self.jobs.get(identifier)
+            if not job or job['status'] != 'queued':
+                raise ValueError('Solo se pueden cancelar solicitudes pendientes.')
+            self.queue = deque(row for row in self.queue if row[0] != identifier)
+            job.update(status='cancelled', finished_at=stamp())
+            # HTTP threads never write the recovery journal or configuration.
+            return deepcopy(job)
+
+    def release(self, identifier, version):
+        with self.lock:
+            project = next((p for p in self.projects if p['id'] == identifier), None)
+            if not project:
+                raise ValueError('Proyecto no encontrado.')
+            sources = {s.get('repository') for s in project['services'] if s.get('version') == version}
+            checked = self.checked.get(identifier) or {}
+            if checked.get('version') == version:
+                sources.add(checked.get('repository'))
+            sources.discard(None)
+            sources.discard('')
+            if len(sources) != 1:
+                raise ValueError('Esta versión no declara un repositorio GitHub único. Comprobá las imágenes nuevamente.')
+            repository = sources.pop()
+        # Network access is separate from the monitor lock and operation queue.
+        return self.releases.get(repository, version)
 
     def refresh(self):
         projects = []
@@ -152,7 +196,8 @@ class Control:
                     status = container.attrs.get('State', {})
                     labels = container.image.attrs.get('Config', {}).get('Labels') or {}
                     service.update(state=status.get('Status', 'unknown'), health=status.get('Health', {}).get('Status', 'none'),
-                        version=labels.get('org.opencontainers.image.version', ''), image_id=container.image.id[:19])
+                        version=labels.get('org.opencontainers.image.version', ''), image_id=container.image.id[:19],
+                        repository=repository_from_source(labels.get('org.opencontainers.image.source', '')))
                 except Exception:
                     service['state'] = 'unavailable'
                 item['services'].append(service)
@@ -199,6 +244,8 @@ class Control:
             if not isinstance(version, str) or not compose.VERSION.fullmatch(version):
                 raise ValueError('La imagen no declara una versión válida.')
             result['version'] = version
+            sources = {repository_from_source(label.get('org.opencontainers.image.source', '')) for label in labels}
+            result['repository'] = next(iter(sources)) if len(sources) == 1 else None
             if schemas != {target['compatibility']}:
                 result.update(status='blocked', message='Cambió el esquema compatible. Respaldá y migrá la base fuera de Hestia antes de registrar la nueva compatibilidad.')
             elif any(images[name].id != container.image.id for name, container in containers.items()):
@@ -209,6 +256,9 @@ class Control:
         else:
             container = self.client.containers.get(target['name'])
             image = self.client.images.pull(target.get('image') or container.attrs['Config']['Image'])
+            labels = image.attrs.get('Config', {}).get('Labels') or {}
+            result.update(version=labels.get('org.opencontainers.image.version'),
+                          repository=repository_from_source(labels.get('org.opencontainers.image.source', '')))
             if image.id != container.image.id:
                 import monitor
                 monitor.replacement_config(container, image, 'web-preflight')
@@ -269,6 +319,8 @@ class Control:
             self.next_check = time.monotonic() + self.config['interval']
             self.checked.clear()
             return {'message': 'Configuración guardada; respaldo creado.'}
+        if (self.state.data.get('transaction') or self.state.data.get('compose_transaction')) and action != 'recover':
+            raise ValueError('Primero resolvé la recuperación pendiente.')
         if action == 'discover':
             return self.discover(payload['target'])
         if action == 'check':
@@ -283,6 +335,14 @@ class Control:
             row = find_target(self.config, payload.get('id'))
             if not row:
                 raise ValueError('Proyecto no encontrado.')
+            if '_target_config' in payload and payload['_target_config'] != row:
+                raise ValueError('El proyecto cambió mientras esperaba. Revisá y confirmá nuevamente la actualización.')
+            if action == 'update' and payload.get('expected_version'):
+                fresh = self.check(payload.get('id'))
+                if fresh.get('status') == 'current':
+                    return {'message': 'El proyecto ya está actualizado.'}
+                if fresh.get('status') != 'available' or fresh.get('version') != payload['expected_version']:
+                    raise ValueError('La versión disponible cambió. Comprobá y confirmá nuevamente la actualización.')
             _, kind, target = row
             config = dict(self.config, containers=[], compose_projects=[])
             config['containers' if kind == 'container' else 'compose_projects'] = [dict(target, enabled=True)]
@@ -293,7 +353,12 @@ class Control:
 
     def tick(self):
         with self.lock:
-            job = self.queue.get_nowait() if not self.queue.empty() else None
+            if self.busy:
+                return
+            job = self.queue.popleft() if self.queue else None
+            if job:
+                self.jobs[job[0]].update(status='running', started_at=stamp())
+                self.busy = deepcopy(self.jobs[job[0]])
             automatic = job is None and time.monotonic() >= self.next_check
             if automatic:
                 self.busy = {'action': 'automatic', 'id': 'automatic'}
@@ -312,7 +377,8 @@ class Control:
                 self.event('error', outcome['error'], payload.get('id'))
             finally:
                 with self.lock:
-                    self.last_job = outcome
+                    self.jobs[identifier].update(outcome, finished_at=stamp())
+                    self.last_job = deepcopy(self.jobs[identifier])
                     self.busy = None
                 self.next_refresh = 0
         elif automatic:
